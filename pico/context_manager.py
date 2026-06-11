@@ -12,10 +12,10 @@ from dataclasses import dataclass
 
 DEFAULT_TOTAL_BUDGET = 12000
 DEFAULT_SECTION_BUDGETS = {
-    "prefix": 3600,
-    "memory": 1600,
-    "relevant_memory": 1200,
-    "history": 5200,
+    "prefix": 3600,#稳定前缀，默认最多给这段 3600 个字符
+    "memory": 1600,#工作记忆：当前任务摘要，最近读过/写过的文件
+    "relevant_memory": 1200,#根据当前用户请求召回出来的相关记忆
+    "history": 5200,#当前会话历史
 }
 DEFAULT_SECTION_FLOORS = {
     "prefix": 1200,
@@ -97,7 +97,7 @@ class ContextManager:
         提供工作记忆，这个函数则把它们和当前请求合成一份可控大小的 prompt。
         """
         user_message = str(user_message)
-        self.section_floors = self._compute_section_floors()
+        self.section_floors = self._compute_section_floors()#每次 build prompt 前，重新确认各 section 的最小预算底线。
         memory_enabled = True
         relevant_memory_enabled = True
         context_reduction_enabled = True
@@ -116,7 +116,7 @@ class ContextManager:
             checkpoint_text = str(self.agent.render_checkpoint_text() or "").strip()
         if checkpoint_text:
             section_texts["prefix"] = section_texts["prefix"] + "\n\n" + checkpoint_text
-        selected_notes = []
+        selected_notes = []# relevant_memory 是每轮临时从 memory 里检索出来的相关 notes ,tag 命中 + 关键词重叠 + 新近程度排序
         if memory_enabled and relevant_memory_enabled and hasattr(self.agent, "memory") and hasattr(self.agent.memory, "retrieval_candidates"):
             selected_notes = self.agent.memory.retrieval_candidates(user_message, limit=RELEVANT_MEMORY_LIMIT)
 
@@ -227,10 +227,10 @@ class ContextManager:
         rendered = {}
         for section in SECTION_ORDER:
             budget = budgets.get(section)
-            if section == CURRENT_REQUEST_SECTION:
+            if section == CURRENT_REQUEST_SECTION:#当前用户请求永远原样保留。
                 raw = section_texts[section]
                 rendered[section] = SectionRender(raw=raw, budget=0, rendered=raw, details={})
-            elif section == "relevant_memory":
+            elif section == "relevant_memory":#按 note 平均预算裁剪
                 rendered[section] = self._render_relevant_memory(selected_notes or [], int(budget or 0))
             elif section == "history":
                 rendered[section] = self._render_history_section(int(budget or 0))
@@ -382,24 +382,24 @@ class ContextManager:
 
             if item["role"] == "tool" and item["name"] == "read_file":
                 path = str(item["args"].get("path", "")).strip()
-                if path in seen_older_reads:
+                if path in seen_older_reads:# 情况 1：重复的 read_file →直接丢弃
                     details["collapsed_duplicate_reads"] += 1
                     continue
                 seen_older_reads.add(path)
                 summary = self._reusable_file_summary(path)
-                if summary:
+                if summary:# # 情况 2：有摘要的 read_file →用摘要替代
                     entries.append({"recent": False, "lines": [f"{path} -> {summary}"]})
                     details["older_entries_count"] += 1
                     details["reused_file_summary_count"] += 1
                     continue
-
+            # 情况 3：其他工具 →压缩为一行
             if item["role"] == "tool":
                 summary_line = self._summarize_old_tool_item(item)
                 entries.append({"recent": False, "lines": [summary_line]})
                 details["older_entries_count"] += 1
                 details["summarized_tool_count"] += 1
                 continue
-
+            # 情况 4：用户/助手消息 →截断到 60 字符
             entries.append({"recent": False, "lines": self._render_history_item(item, 60)})
 
         return entries, details

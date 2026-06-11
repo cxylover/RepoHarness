@@ -195,7 +195,7 @@ def validate_benchmark(data, repo_root=None):
             raise ValueError(f"duplicate benchmark task id: {task_id}")
         seen_ids.add(task_id)
 
-        fixture_repo = repo_root / str(task["fixture_repo"])
+        fixture_repo = repo_root / str(task["fixture_repo"])## 测试用的仓库目录
         if not fixture_repo.is_dir():
             raise ValueError(f"benchmark task {task_id} fixture repo does not exist: {task['fixture_repo']}")
 
@@ -401,6 +401,7 @@ class BenchmarkEvaluator:
         return load_benchmark(self.benchmark_path, repo_root=self.repo_root)
 
     def run(self):
+
         benchmark = self.load()
         rows = [self.run_task(task) for task in benchmark["tasks"]]
         summary = summarize_rows(rows)
@@ -437,14 +438,14 @@ class BenchmarkEvaluator:
         return artifact
 
     def run_task(self, task):
-        task = dict(task)
+        task = dict(task)#1.复制 fixture 仓库到临时目录 每个任务用独立副本，互不干扰
         fixture_source = self.repo_root / task["fixture_repo"]
         fixture_copy_root = self.workspace_root / task["id"] / fixture_source.name
         if fixture_copy_root.exists():
             shutil.rmtree(fixture_copy_root)
         fixture_copy_root.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(fixture_source, fixture_copy_root)
-
+        #2. 构建 agent
         workspace = WorkspaceContext.build(
             fixture_copy_root,
             repo_root_override=fixture_copy_root,
@@ -465,26 +466,26 @@ class BenchmarkEvaluator:
             max_new_tokens=self.max_new_tokens,
         )
         _apply_task_setup(agent, task, fixture_copy_root)
-
+        #3.记录初始状态
         initial_history_empty = len(agent.session["history"]) == 0
         initial_memory_state = agent.memory.to_dict()
         initial_memory_empty = memorylib.is_effectively_empty(initial_memory_state)
         initial_task_summary_empty = not str(initial_memory_state["working"]["task_summary"]).strip()
         initial_episodic_notes_empty = not initial_memory_state["episodic_notes"]
-
+        #4.执行任务
         final_answer = agent.ask(task["prompt"])
         task_state = agent.current_task_state
         run_dir = Path(agent.current_run_dir)
         task_state_path = agent.run_store.task_state_path(task_state)
         report_path = agent.run_store.report_path(task_state)
         report = agent.run_store.load_report(task_state.run_id)
-
+        #5. 验证结果
         artifact_path = _artifact_path_for_task(task)
         artifact_file = fixture_copy_root / artifact_path
-        expected_artifact_exists = artifact_file.exists()
+        expected_artifact_exists = artifact_file.exists()#artifact 文件是否存在?
         artifact_digest = _digest_file(artifact_file) if expected_artifact_exists else ""
 
-        verifier = subprocess.run(
+        verifier = subprocess.run(#运行 verifier 命令
             task["verifier"],
             cwd=fixture_copy_root,
             shell=True,

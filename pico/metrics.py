@@ -15,7 +15,7 @@ DEFAULT_HARNESS_REGRESSION_V2_PATH = Path("artifacts/harness-regression-v2.json"
 DEFAULT_CONTEXT_ABLATION_V2_PATH = Path("artifacts/context-ablation-v2.json")
 DEFAULT_MEMORY_ABLATION_V2_PATH = Path("artifacts/memory-ablation-v2.json")
 DEFAULT_RECOVERY_ABLATION_V2_PATH = Path("artifacts/recovery-ablation-v2.json")
-DEFAULT_CORE_REPORT_PATH = Path("docs/metrics/pico-benchmark-core-report.md")
+DEFAULT_CORE_REPORT_PATH = Path("docs/metrics/repoharness-benchmark-core-report.md")
 
 
 def _safe_mean(values):
@@ -1151,7 +1151,7 @@ def render_resume_metrics_markdown(metrics):
     security = metrics["security_experiment"]
     provider_payload = metrics.get("provider_experiments", {})
     lines = [
-        "# Pico Resume Metrics",
+        "# RepoHarness Resume Metrics",
         "",
         "## Key Numbers",
         f"- Experiment mode: {metrics.get('experiment_mode', 'synthetic')}",
@@ -1205,7 +1205,7 @@ def render_large_scale_experiment_report(metrics):
         or "unknown"
     )
     lines = [
-        "# Pico Large-Scale Experiment Report",
+        "# RepoHarness Large-Scale Experiment Report",
         "",
         "## Executive Summary",
         (
@@ -1626,7 +1626,7 @@ def write_benchmark_core_report(
 
     enabled_recovery = recovery["variants"]["resume_enabled"]["summary"]
     lines = [
-        "# Pico Benchmark Core Report",
+        "# RepoHarness Benchmark Core Report",
         "",
         "这轮 benchmark 只收缩到 Harness regression、context ablation、working memory ablation 和 recovery ablation 四层，不把 provider、run aggregation 或 durable memory 的别的结论揉进来。",
         "",

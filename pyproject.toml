@@ -3,13 +3,14 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pico"
+name = "repoharness"
 version = "0.1.0"
-description = "Small local coding agent for Ollama, OpenAI-compatible, Anthropic-compatible, and DeepSeek models"
+description = "Local coding agent harness for repository tasks, tool calling, memory, and run tracing"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]
+repoharness = "pico.cli:main"
 pico = "pico.cli:main"
 
 [dependency-groups]

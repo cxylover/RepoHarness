@@ -1,6 +1,6 @@
 """命令行入口。
 
-这个模块负责把“用户怎么启动 pico”翻译成 runtime 能理解的对象：
+这个模块负责把“用户怎么启动 RepoHarness”翻译成 runtime 能理解的对象：
 解析参数、挑模型后端、构建工作区快照、恢复或新建 session，
 最后进入 one-shot 或交互式循环。
 """
@@ -37,8 +37,8 @@ WELCOME_ART = (
     "       /   ^   \\\\",
     "      /|       |\\\\",
 )
-WELCOME_NAME = "pico"
-WELCOME_SUBTITLE = "local coding agent"
+WELCOME_NAME = "RepoHarness"
+WELCOME_SUBTITLE = "local agent harness"
 WELCOME_STATUS = "calm shell, ready for work"
 HELP_DETAILS = textwrap.dedent(
     """\
@@ -63,7 +63,7 @@ DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/anthropic"
 LEGACY_SECRET_ENV_NAMES_VAR = "MINI_CODING_AGENT_SECRET_ENV_NAMES"
 SECRET_ENV_NAMES_VAR = "PICO_SECRET_ENV_NAMES"
 
-
+#根据当前 provider 计算最终要使用的模型名
 def _effective_model(args, provider):
     # 模型选择优先级：
     # 1. 用户显式传入 --model
@@ -89,7 +89,7 @@ def _effective_model(args, provider):
         return DEFAULT_DEEPSEEK_MODEL
     return DEFAULT_OLLAMA_MODEL
 
-
+#整理出一份“需要被当作敏感信息处理的环境变量名列表”
 def _configured_secret_names(args):
     configured_secret_names = set(DEFAULT_SECRET_ENV_NAMES)
     configured_secret_names.update(str(name).upper() for name in args.secret_env_names)
@@ -104,7 +104,7 @@ def _configured_secret_names(args):
         )
     return sorted(configured_secret_names)
 
-
+#根据 CLI 参数和环境变量，创建一个具体的模型后端 client
 def _build_model_client(args):
     provider = getattr(args, "provider", "openai")
     # CLI 只负责把 provider 选择翻译成具体 client。
@@ -145,7 +145,7 @@ def _build_model_client(args):
             temperature=args.temperature,
             timeout=getattr(args, "openai_timeout", getattr(args, "ollama_timeout", 300)),
         )
-
+    #都不是则使用默认ollama
     model = _effective_model(args, provider)
     host = getattr(args, "host", DEFAULT_OLLAMA_HOST)
     return OllamaModelClient(
@@ -156,7 +156,7 @@ def _build_model_client(args):
         timeout=args.ollama_timeout,
     )
 
-
+#生成 RepoHarness 启动时打印在终端里的欢迎面板
 def build_welcome(agent, model, host):
     width = max(68, min(shutil.get_terminal_size((80, 20)).columns, 84))
     inner = width - 4
@@ -220,11 +220,11 @@ def build_agent(args):
     """
     # 这里是 CLI 到 runtime 的装配点：
     # 先采集工作区快照和加载项目级环境，再整理 secret 名单、模型后端和 session。
-    workspace = WorkspaceContext.build(args.cwd)
-    load_project_env(workspace.repo_root)
-    configured_secret_names = _configured_secret_names(args)
-    store = SessionStore(workspace.repo_root + "/.pico/sessions")
-    model = _build_model_client(args)
+    workspace = WorkspaceContext.build(args.cwd)#创建工作区快照
+    load_project_env(workspace.repo_root)#加载项目级环境
+    configured_secret_names = _configured_secret_names(args)#获取配置的 secret 名 防止 trace/report 里泄露密钥
+    store = SessionStore(workspace.repo_root + "/.pico/sessions")#负责保存和读取会话
+    model = _build_model_client(args)#创建模型后端
     session_id = args.resume
     if session_id == "latest":
         session_id = store.latest()
@@ -253,7 +253,7 @@ def build_agent(args):
 def build_arg_parser():
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-        description="Minimal coding agent for Ollama, OpenAI-compatible, Anthropic-compatible, or DeepSeek models.",
+        description="RepoHarness local coding agent harness for Ollama, OpenAI-compatible, Anthropic-compatible, or DeepSeek models.",
     )
     parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt.")
     parser.add_argument("--cwd", default=".", help="Workspace directory.")
@@ -307,7 +307,7 @@ def main(argv=None):
         # 交互模式：每次读取一条用户输入，交给同一个 agent，
         # 因此 session history 和 working memory 会跨轮延续。
         try:
-            user_input = input("\npico> ").strip()
+            user_input = input("\nrepoharness> ").strip()
         except (EOFError, KeyboardInterrupt):
             print("")
             return 0

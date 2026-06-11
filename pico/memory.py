@@ -44,14 +44,14 @@ def default_memory_state():
     # 用一个小而结构化的状态，而不是一大段自由文本摘要。
     return {
         "working": {
-            "task_summary": "",
-            "recent_files": [],
+            "task_summary": "",#当前任务摘要
+            "recent_files": [],#最近读/写过的文件
         },
-        "episodic_notes": [],
-        "file_summaries": {},
-        "task": "",
-        "files": [],
-        "notes": [],
+        "episodic_notes": [],#过程笔记，可以被相关记忆召回
+        "file_summaries": {},#文件摘要，按 path 存
+        "task": "",#兼容旧结构或渲染用字段
+        "files": [],#兼容旧结构或渲染用字段
+        "notes": [],#兼容旧结构或渲染用字段
         "next_note_index": 0,
     }
 
@@ -533,7 +533,7 @@ def retrieval_candidates(state, query, limit=3, workspace_root=None):
         note_index = int(note.get("note_index", 0))
         ranked.append(((exact_tag_match, keyword_overlap, recency, note_index), note))
 
-    if workspace_root is not None:
+    if workspace_root is not None:#持久记忆中
         durable_store = DurableMemoryStore(Path(workspace_root) / ".pico" / "memory")
         for note in durable_store.retrieval_candidates(query, limit=limit):
             note_tags = {tag.lower() for tag in note.get("tags", [])}

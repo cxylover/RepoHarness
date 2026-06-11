@@ -1,6 +1,6 @@
 """Agent 运行时核心逻辑。
 
-Pico 就是包在模型外面的控制循环：负责组 prompt、解析模型输出、
+RepoHarness 就是包在模型外面的控制循环：负责组 prompt、解析模型输出、
 校验并执行工具、写 trace、更新工作记忆，以及在合适的时候停下来。
 """
 
@@ -34,7 +34,7 @@ DEFAULT_FEATURE_FLAGS = {
 CHECKPOINT_SCHEMA_VERSION = "phase1-v1"
 CHECKPOINT_NONE_STATUS = "no-checkpoint"
 CHECKPOINT_FULL_VALID_STATUS = "full-valid"
-CHECKPOINT_PARTIAL_STALE_STATUS = "partial-stale"
+CHECKPOINT_PARTIAL_STALE_STATUS = "partial-stale"# 检查点状态
 CHECKPOINT_WORKSPACE_MISMATCH_STATUS = "workspace-mismatch"
 CHECKPOINT_SCHEMA_MISMATCH_STATUS = "schema-mismatch"
 DURABLE_MEMORY_INTENT_PATTERN = re.compile(r"(?i)\b(capture|remember|save|store|persist|note)\b")
@@ -87,9 +87,9 @@ class SessionStore:
 class Pico:
     def __init__(
         self,
-        model_client,
-        workspace,
-        session_store,
+        model_client,#
+        workspace,# 工作空间
+        session_store,#
         session=None,
         run_store=None,
         approval_policy="ask",
@@ -101,51 +101,51 @@ class Pico:
         shell_env_allowlist=None,
         secret_env_names=None,
         feature_flags=None,
-    ):
-        self.model_client = model_client
-        self.workspace = workspace
-        self.root = Path(workspace.repo_root)
-        self.session_store = session_store
-        self.approval_policy = approval_policy
-        self.max_steps = max_steps
-        self.max_new_tokens = max_new_tokens
-        self.depth = depth
-        self.max_depth = max_depth
-        self.read_only = read_only
-        self.shell_env_allowlist = tuple(shell_env_allowlist or DEFAULT_SHELL_ENV_ALLOWLIST)
-        self.secret_env_names = {str(name).upper() for name in (secret_env_names or ())}
-        self.feature_flags = dict(DEFAULT_FEATURE_FLAGS)
+    ):#存储基本参数（model_client, workspace, approval_policy 等）
+        self.model_client = model_client#模型客户端
+        self.workspace = workspace#工作区快照，类型是 WorkspaceContext
+        self.root = Path(workspace.repo_root)#仓库根目录的 Path 对象。
+        self.session_store = session_store#会话存储器
+        self.approval_policy = approval_policy#高风险工具审批策略 ask auto
+        self.max_steps = max_steps#单次 ask() 最多允许多少轮工具调用/模型推进
+        self.max_new_tokens = max_new_tokens#每次模型调用最多生成多少 token
+        self.depth = depth#当前 agent 深度。主 agent 是 0，delegate 创建的子 agent 是 1
+        self.max_depth = max_depth#允许的最大 agent 嵌套深度
+        self.read_only = read_only#是否只读模式
+        self.shell_env_allowlist = tuple(shell_env_allowlist or DEFAULT_SHELL_ENV_ALLOWLIST)#shell 工具允许继承的环境变量白名单
+        self.secret_env_names = {str(name).upper() for name in (secret_env_names or ())}#需要脱敏的环境变量名集合
+        self.feature_flags = dict(DEFAULT_FEATURE_FLAGS)#功能开关 memory relevant_memory context_reduction prompt_cache
         if feature_flags:
             self.feature_flags.update({str(key): bool(value) for key, value in feature_flags.items()})
-        self.run_store = run_store or RunStore(Path(workspace.repo_root) / ".pico" / "runs")
-        self.session = session or {
+        self.run_store = run_store or RunStore(Path(workspace.repo_root) / ".pico" / "runs")#单次运行工件存储器
+        self.session = session or {#当前会话状态。
             "id": datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6],
             "created_at": now(),
             "workspace_root": workspace.repo_root,
             "history": [],
             "memory": memorylib.default_memory_state(),
         }
-        self._ensure_session_shape()
-        self.memory = memorylib.LayeredMemory(
+        self._ensure_session_shape()#确保 session 有 history、memory、checkpoints 等字段
+        self.memory = memorylib.LayeredMemory(#创建分层记忆对象。它包装 session["memory"]，提供任务摘要、最近文件、文件摘要、过程笔记、持久记忆等能力。
             self.session.setdefault("memory", memorylib.default_memory_state()),
             workspace_root=self.root,
         )
-        self.session["memory"] = self.memory.to_dict()
-        self.tools = self.build_tools()
-        self.prefix_state = self.build_prefix()
-        self.prefix = self.prefix_state.text
-        self.context_manager = ContextManager(self)
-        self.resume_state = self.evaluate_resume_state()
-        self.session_path = self.session_store.save(self.session)
-        self.current_task_state = None
-        self.current_run_dir = None
-        self.last_prompt_metadata = {}
-        self.last_completion_metadata = {}
-        self.last_durable_promotions = []
-        self.last_durable_rejections = []
-        self.last_durable_superseded = []
-        self._last_tool_result_metadata = {}
-        self._last_prefix_refresh = {
+        self.session["memory"] = self.memory.to_dict()#把规范化后的 memory 写回 session
+        self.tools = self.build_tools()#构建工具注册表
+        self.prefix_state = self.build_prefix()#创建 PromptPrefix 里面包含 agent 行为规则、工具调用协议、工具列表和当前 workspace 快照
+        self.prefix = self.prefix_state.text#取出 prefix 文本后面ContextManager 拼进模型输入里
+        self.context_manager = ContextManager(self)#创建 ContextManager
+        self.resume_state = self.evaluate_resume_state()#评估当前 session/checkpoint 是否可以恢复 会判断 checkpoint 是否存在、关键文件是否过期、workspace/runtime 是否漂移
+        self.session_path = self.session_store.save(self.session)#把当前 session 立即保存到 .pico/sessions/，并记录保存路径
+        self.current_task_state = None#当前正在执行的任务状态
+        self.current_run_dir = None#当前 run 的目录
+        self.last_prompt_metadata = {}#最近一次 prompt 构建的元数据
+        self.last_completion_metadata = {}#最近一次模型返回的元数据
+        self.last_durable_promotions = []#最近一次被提升到持久记忆的条目
+        self.last_durable_rejections = []#最近一次尝试提升持久记忆但被拒绝的条目
+        self.last_durable_superseded = []#最近一次持久记忆中被新条目替代的旧条目
+        self._last_tool_result_metadata = {}#最近一次工具调用的元数据
+        self._last_prefix_refresh = {#最近一次刷新 prefix 的结果
             "workspace_changed": False,
             "prefix_changed": False,
         }
@@ -160,7 +160,7 @@ class Pico:
             **kwargs,
         )
 
-    def _ensure_session_shape(self):
+    def _ensure_session_shape(self):#  确保 session 有 history、memory、checkpoints 等字段
         self.session.setdefault("history", [])
         self.session.setdefault("memory", memorylib.default_memory_state())
         checkpoints = self.session.setdefault("checkpoints", {})
@@ -210,7 +210,7 @@ class Pico:
 
     def evaluate_resume_state(self):
         previous_resume_state = dict(self.session.get("resume_state", {}) or {})
-        invalidated = self.invalidate_stale_memory()
+        invalidated = self.invalidate_stale_memory()#使过期的文件摘要失效
         checkpoint = self.current_checkpoint()
         status = CHECKPOINT_NONE_STATUS
         stale_paths = list(invalidated)
@@ -319,10 +319,10 @@ class Pico:
                 }
             )
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
-
+    #构建每轮 prompt 前面的稳定系统前缀，也就是 RepoHarness 给模型的“工作手册”。
     def build_prefix(self):
         tool_lines = []
-        for name, tool in self.tools.items():
+        for name, tool in self.tools.items():#把每个工具的参数、风险等级、描述拼成文本,让模型知道自己有哪些工具、每个工具怎么调用、哪些工具需要审批。
             fields = ", ".join(f"{key}: {value}" for key, value in tool["schema"].items())
             risk = "approval required" if tool["risky"] else "safe"
             tool_lines.append(f"- {name}({fields}) [{risk}] {tool['description']}")
@@ -341,7 +341,7 @@ class Pico:
         # 它是谁、工具怎么调用、当前仓库是什么状态，都写在这里。
         text = textwrap.dedent(
             f"""\
-            You are pico, a small local coding agent working inside a local repository.
+            You are RepoHarness, a local coding agent harness working inside a local repository.
 
             Rules:
             - Use tools instead of guessing about the workspace.
@@ -525,9 +525,9 @@ class Pico:
         return metadata
 
     def _build_prompt_and_metadata(self, user_message):
-        refresh = self.refresh_prefix()
-        self.resume_state = self.evaluate_resume_state()
-        prompt, metadata = self.context_manager.build(user_message)
+        refresh = self.refresh_prefix()#刷新prefix 看 workspace/prefix 是否变化
+        self.resume_state = self.evaluate_resume_state()#评估resume状态 看 checkpoint/file summary 是否过期
+        prompt, metadata = self.context_manager.build(user_message)#真正组装并裁剪 prompt
         # 这里把“这轮 prompt 是怎么拼出来的”连同缓存相关状态一起记下来，
         # 后面 trace/report 才能解释清楚：为什么这一轮 prefix 变了、缓存有没有命中。
         metadata.update(
@@ -665,8 +665,8 @@ class Pico:
         # 不是所有工具结果都进入工作记忆。
         # 读文件会生成摘要；写文件/patch 会让旧摘要失效，因为它们可能过期了。
         if name in {"read_file", "write_file", "patch_file"}:
-            self.memory.remember_file(canonical_path)
-        if name == "read_file":
+            self.memory.remember_file(canonical_path)#会先记录最近文件
+        if name == "read_file":#生成文件摘要，不调大模型只取读文件结果的前几行拼成短摘要
             summary = memorylib.summarize_read_result(result)
             self.memory.set_file_summary(canonical_path, summary)
             self.memory.append_note(summary, tags=(canonical_path,), source=canonical_path)
@@ -770,18 +770,19 @@ class Pico:
         它是 CLI 和底层工具/模型之间的核心桥梁。CLI 收到用户输入后基本只做
         一件事：调用 `agent.ask()`。而 `ask()` 内部再去驱动 `ContextManager`
         组 prompt、`model_client.complete()` 调模型、`run_tool()` 执行动作。
-        如果新人想理解 pico 是怎么“从一句话跑成一个 agent 流程”的，
+        如果新人想理解 RepoHarness 是怎么“从一句话跑成一个 agent 流程”的，
         这里就是最关键的入口。
         """
-        run_started_at = time.monotonic()
-        self.memory.set_task_summary(user_message)
-        self.record({"role": "user", "content": user_message, "created_at": now()})
-
-        task_state = TaskState.create(run_id=self.new_run_id(), task_id=self.new_task_id(), user_request=user_message)
-        task_state.resume_status = self.resume_state.get("status", CHECKPOINT_NONE_STATUS)
-        self.current_task_state = task_state
+        #初始化本次 run
+        run_started_at = time.monotonic()#记录本次运行开始时间，用于最后计算耗时
+        self.memory.set_task_summary(user_message)#把当前用户请求写进 working memory 的任务摘要。
+        self.record({"role": "user", "content": user_message, "created_at": now()})#把用户消息写入 session history。
+        #创建 TaskState 和 run 目录
+        task_state = TaskState.create(run_id=self.new_run_id(), task_id=self.new_task_id(), user_request=user_message)#创建本次任务状态
+        task_state.resume_status = self.resume_state.get("status", CHECKPOINT_NONE_STATUS)#记录当前恢复状态，比如有没有 checkpoint、是否 stale、是否 workspace mismatch
+        self.current_task_state = task_state#把当前 task/run 挂到 self 上，并创建运行目录
         self.current_run_dir = self.run_store.start_run(task_state)
-        self.emit_trace(
+        self.emit_trace(#写一条 trace，表示这次 run 开始了
             task_state,
             "run_started",
             {
@@ -789,11 +790,11 @@ class Pico:
                 "user_request": clip(user_message, 300),
             },
         )
-
-        tool_steps = 0
-        attempts = 0
+        #设置循环计数器
+        tool_steps = 0#真正执行了多少次工具
+        attempts = 0#attempts：请求了模型多少次
         max_attempts = max(self.max_steps * 3, self.max_steps + 4)
-
+        #进入 agent 主循环
         # 这是 agent 的主循环，可以按“感知 -> 决策 -> 行动 -> 记录”来理解：
         # 1. 感知：重新组 prompt，把当前状态整理给模型看
         # 2. 决策：让模型返回一个工具调用，或一个最终答案
@@ -801,12 +802,13 @@ class Pico:
         # 4. 记录：把结果写回 history / task_state / trace / memory
         # 然后进入下一轮，直到停机条件满足
         while tool_steps < self.max_steps and attempts < max_attempts:
+            #每轮开始：记录 attempt，构建prompt
             attempts += 1
-            task_state.record_attempt()
+            task_state.record_attempt()#表示本轮要请求模型了，更新 task_state 并落盘
             self.run_store.write_task_state(task_state)
             prompt_started_at = time.monotonic()
-            prompt, prompt_metadata = self._build_prompt_and_metadata(user_message)
-            self.emit_trace(
+            prompt, prompt_metadata = self._build_prompt_and_metadata(user_message)#构建模型输入并返回 metadata
+            self.emit_trace(# prompt 构建信息写入 trace
                 task_state,
                 "prompt_built",
                 {
@@ -814,7 +816,8 @@ class Pico:
                     "duration_ms": int((time.monotonic() - prompt_started_at) * 1000),
                 },
             )
-            if prompt_metadata.get("resume_status") == CHECKPOINT_PARTIAL_STALE_STATUS:
+            #处理 resume / context reduction 状态 如果发现恢复状态不完全可信，或者上下文被裁剪了，就创建 checkpoint
+            if prompt_metadata.get("resume_status") == CHECKPOINT_PARTIAL_STALE_STATUS:#关键文件 freshness 变了
                 checkpoint = self.create_checkpoint(task_state, user_message, trigger="freshness_mismatch")
                 self.run_store.write_task_state(task_state)
                 self.emit_trace(
@@ -833,7 +836,7 @@ class Pico:
                         "fields": list(prompt_metadata.get("runtime_identity_mismatch_fields", [])),
                     },
                 )
-                checkpoint = self.create_checkpoint(task_state, user_message, trigger="workspace_mismatch")
+                checkpoint = self.create_checkpoint(task_state, user_message, trigger="workspace_mismatch")#workspace/runtime 状态不一致
                 self.run_store.write_task_state(task_state)
                 self.emit_trace(
                     task_state,
@@ -843,7 +846,7 @@ class Pico:
                         "trigger": "workspace_mismatch",
                     },
                 )
-            if prompt_metadata.get("budget_reductions"):
+            if prompt_metadata.get("budget_reductions"):#prompt 超预算，被裁剪了
                 checkpoint = self.create_checkpoint(task_state, user_message, trigger="context_reduction")
                 self.run_store.write_task_state(task_state)
                 self.emit_trace(
@@ -854,6 +857,7 @@ class Pico:
                         "trigger": "context_reduction",
                     },
                 )
+            #请求模型
             self.emit_trace(
                 task_state,
                 "model_requested",
@@ -870,20 +874,21 @@ class Pico:
                 prompt_cache_key = prompt_metadata.get("prompt_cache_key")
                 prompt_cache_retention = "in_memory"
             model_started_at = time.monotonic()
-            raw = self.model_client.complete(
+            raw = self.model_client.complete(#真正调用模型
                 prompt,
                 self.max_new_tokens,
                 prompt_cache_key=prompt_cache_key,
                 prompt_cache_retention=prompt_cache_retention,
             )
+            #保存模型 metadata，解析模型输出
             completion_metadata = dict(getattr(self.model_client, "last_completion_metadata", {}) or {})
             if completion_metadata:
                 # 把后端返回的 usage/cache 统计并回 prompt_metadata，
                 # 方便统一写入 report 和 trace。
                 prompt_metadata.update(completion_metadata)
-            self.last_completion_metadata = completion_metadata
+            self.last_completion_metadata = completion_metadata#保存最近一次元数据
             self.last_prompt_metadata = prompt_metadata
-            kind, payload = self.parse(raw)
+            kind, payload = self.parse(raw)#解析模型输出
             self.emit_trace(
                 task_state,
                 "model_parsed",
